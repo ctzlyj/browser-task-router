@@ -180,11 +180,12 @@ class ToolboxTests(unittest.TestCase):
 
     def test_update_target_finds_the_virtualenv_python(self):
         with tempfile.TemporaryDirectory() as directory:
-            scripts = Path(directory) / 'Scripts'
+            scripts = Path(directory) / ('Scripts' if os.name == 'nt' else 'bin')
             scripts.mkdir()
             python = scripts / ('python.exe' if os.name == 'nt' else 'python')
             python.write_bytes(b'')
-            provider = {'command': [str(scripts / 'browser-use.exe')]}
+            console = scripts / ('browser-use.exe' if os.name == 'nt' else 'browser-use')
+            provider = {'command': [str(console)]}
             target = self.toolbox.update_target('browser-use', provider)
         self.assertEqual(target['kind'], 'pip')
         self.assertEqual(target['package'], 'browser-use')
