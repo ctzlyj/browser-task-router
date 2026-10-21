@@ -63,6 +63,10 @@ python scripts/toolbox.py update --only webcli playwright-cli
 `npm install <包>@latest --prefix <同一个前缀>`，venv 装的（`Scripts/`、`bin/`）走
 `<venv>/python -m pip install --upgrade`。升完会回读版本并写回 `runtime.json`，`status` 里看到的就是新版本。
 
+uv 建的 venv 默认没有 pip，遇到这种情况会先用 `ensurepip` 把 pip 补进该 venv 再升级；pip 类工具的
+版本以 `dist-info/METADATA` 为准，因为个别 CLI 的 `--version` 打的是 harness 版本，不是包版本。
+升级失败时报告里会带 `exit_code` 和 `detail`（命令输出的末尾），不用再猜原因。
+
 BrowserSkill 的扩展是随机发布的独立压缩包（`ext-v<版本>`），`update` 会一起比对、下载并替换
 `bsk_extension` 指向的目录，旧目录改名为 `extension.backup-<时间>` 保留。扩展文件在你下一次打开
 Agent Window / 重新加载扩展时才生效，正在跑的浏览器需要重开。

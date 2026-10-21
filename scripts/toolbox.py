@@ -302,10 +302,52 @@ def detect_version(provider):
     return None
 
 
+def venv_site_packages(python_path):
+    """Locate site-packages for a virtualenv python, on either platform."""
+    base = Path(str(python_path)).expanduser().parent.parent
+    candidates = [base / 'Lib' / 'site-packages']
+    lib = base / 'lib'
+    if lib.is_dir():
+        candidates.extend(sorted(lib.glob('python*/site-packages')))
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def pip_installed_version(target):
+    """Read the installed version from dist-info, not from a CLI banner."""
+    root = venv_site_packages(target['python'])
+    if root is None:
+        return None
+    prefix = target['package'].lower().replace('-', '_')
+    for info in sorted(root.glob(prefix + '-*.dist-info')):
+        metadata = info / 'METADATA'
+        if not metadata.is_file():
+            continue
+        for line in metadata.read_text(encoding='utf-8', errors='replace').splitlines():
+            if line.startswith('Version:'):
+                return line.split(':', 1)[1].strip()
+    return None
+
+
+def pip_available(target):
+    """True when the virtualenv has pip, adding it with ensurepip when missing."""
+    if run_capture([target['python'], '-c', 'import pip'], timeout=60).returncode == 0:
+        return True
+    bootstrap = run_capture([target['python'], '-m', 'ensurepip', '--upgrade',
+                             '--default-pip'], timeout=300)
+    return bootstrap.returncode == 0
+
+
 def upgrade_target(target, provider):
-    """Install the newest release for one provider and return the exit code."""
+    """Install the newest release for one provider.
+
+    Returns the exit code plus a bounded output tail, so a failure can be
+    explained instead of just reported as "failed".
+    """
     if target['kind'] == 'bsk':
-        return execute(provider, ['update', '--yes', '--json'], timeout=900).returncode
+        return {'exit_code': execute(provider, ['update', '--yes', '--json'], timeout=900).returncode}
     if target['kind'] == 'npm':
         npm = npm_cli_script(target['node'])
         if not npm:
@@ -313,10 +355,17 @@ def upgrade_target(target, provider):
         command = [target['node'], npm, 'install', '--prefix', target['prefix'] or '.',
                    target['package'] + '@latest', '--no-audit', '--no-fund',
                    '--loglevel', 'error']
-        return run_capture(command, timeout=1200, cwd=target.get('prefix')).returncode
+        result = run_capture(command, timeout=1200, cwd=target.get('prefix'))
+        return {'exit_code': result.returncode,
+                'output': (result.stdout or '') + (result.stderr or '')}
     if target['kind'] == 'pip':
-        return run_capture([target['python'], '-m', 'pip', 'install', '--upgrade',
-                            target['package']], timeout=1800).returncode
+        if not pip_available(target):
+            raise RuntimeError('The virtualenv at ' + str(Path(target['python']).parent.parent)
+                               + ' has no pip and ensurepip failed; install pip or uv there first')
+        result = run_capture([target['python'], '-m', 'pip', 'install', '--upgrade',
+                              target['package']], timeout=1800)
+        return {'exit_code': result.returncode,
+                'output': (result.stdout or '') + (result.stderr or '')}
     raise RuntimeError('No updater for ' + str(target.get('kind')))
 
 
@@ -433,10 +482,13 @@ def update_providers(config, config_path=None, only=None, check=True):
     changed = False
     for name in names:
         provider = providers[name]
+        target = update_target(name, provider)
+        installed = provider.get('version')
+        if target and target['kind'] == 'pip':
+            installed = pip_installed_version(target) or installed
         report = {'provider': name,
                   'installation': inspect_provider(provider)['installation'],
-                  'installed': provider.get('version')}
-        target = update_target(name, provider)
+                  'installed': installed}
         if target is None:
             report.update({'kind': 'manual', 'action': 'manual', 'hint': MANUAL_UPDATE_HINT})
             reports.append(report)
@@ -455,11 +507,15 @@ def update_providers(config, config_path=None, only=None, check=True):
             report['extension'] = extension_status(config, latest)
         if report['action'] == 'update_available' and not check:
             try:
-                code = upgrade_target(target, provider)
+                outcome = upgrade_target(target, provider)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 report.update({'action': 'failed', 'error': str(error)})
             else:
-                detected = detect_version(provider) or latest
+                code = outcome.get('exit_code', 1)
+                if target['kind'] == 'pip':
+                    detected = pip_installed_version(target) or detect_version(provider) or latest
+                else:
+                    detected = detect_version(provider) or latest
                 report['installed_after'] = detected
                 if code == 0 or compare_versions(detected, latest) >= 0:
                     report['action'] = 'updated'
@@ -468,6 +524,9 @@ def update_providers(config, config_path=None, only=None, check=True):
                         changed = True
                 else:
                     report.update({'action': 'failed', 'exit_code': code})
+                    detail = (outcome.get('output') or '').strip()
+                    if detail:
+                        report['detail'] = detail[-800:]
         extension = report.get('extension')
         if not check and extension and extension.get('action') == 'update_available':
             try:
@@ -695,8 +754,8 @@ def build_parser():
 
     update_parser = subparsers.add_parser('update', help='Check or install upstream tool updates')
     update_parser.add_argument('--check', action='store_true', help='Only report; change nothing')
-    update_parser.add_argument('--only', action='append',
-                               help='Restrict to these providers (repeatable)')
+    update_parser.add_argument('--only', action='append', nargs='+',
+                               help='Restrict to these providers (space separated, repeatable)')
 
     eval_parser = subparsers.add_parser('eval-url', help='Read a URL or run JavaScript in a page context')
     eval_parser.add_argument('--with', dest='tool', required=True, help='Provider name to use')
@@ -724,7 +783,8 @@ def main(argv=None):
     providers = config.get('providers', {})
 
     if args.operation == 'update':
-        report = update_providers(config, args.config, only=args.only or None, check=args.check)
+        only = [name for group in (args.only or []) for name in group]
+        report = update_providers(config, args.config, only=only or None, check=args.check)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         failed = [item for item in report
                   if item.get('action') == 'failed'

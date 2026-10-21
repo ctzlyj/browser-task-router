@@ -8,11 +8,15 @@
 - BrowserSkill extension tracking: compares the unpacked `manifest.json` with the CLI version,
   downloads the matching `ext-v<version>` zip, swaps the directory, and keeps the previous copy as
   `extension.backup-<timestamp>`. Zip members that escape the target directory are refused.
+- pip upgrades bootstrap a pip-less uv virtualenv with `ensurepip`, and read the installed version
+  from `dist-info/METADATA` (some CLIs print a harness version from `--version`).
+- Failed upgrades report the exit code plus the tail of the command output, so the cause is visible
+  without re-running anything by hand.
 - `runtime.json` versions are re-read from each tool after an upgrade, so `status` stops reporting
   the version recorded at setup time.
 - Dropped the pinned `BSK_AUTO_UPDATE=off` from the local configuration; bsk's own update check is
   left on unless a machine deliberately opts out.
-- 37 unit tests.
+- 40 unit tests.
 
 ## 0.1.0 - 2026-10-12
 

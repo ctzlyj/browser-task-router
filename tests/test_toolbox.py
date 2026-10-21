@@ -166,6 +166,21 @@ class ToolboxTests(unittest.TestCase):
                           return_value=subprocess.CompletedProcess([], 0, 'bsk 0.3.3\n', '')):
             self.assertEqual(self.toolbox.detect_version({'command': [sys.executable]}), '0.3.3')
 
+    def test_pip_version_comes_from_dist_info_not_the_cli_banner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            venv = Path(directory)
+            python = venv / ('Scripts' if os.name == 'nt' else 'bin') / (
+                'python.exe' if os.name == 'nt' else 'python')
+            python.parent.mkdir(parents=True)
+            python.write_bytes(b'')
+            site = venv / 'Lib' / 'site-packages'
+            info = site / 'browser_use-0.13.10.dist-info'
+            info.mkdir(parents=True)
+            (info / 'METADATA').write_text('Name: browser-use\nVersion: 0.13.10\n',
+                                           encoding='utf-8')
+            target = {'kind': 'pip', 'package': 'browser-use', 'python': str(python)}
+            self.assertEqual(self.toolbox.pip_installed_version(target), '0.13.10')
+
     def test_update_target_detects_bsk_self_update(self):
         target = self.toolbox.update_target('browser-skill', {'command': ['C:/tools/bsk/bsk.exe']})
         self.assertEqual(target['kind'], 'bsk')
@@ -276,7 +291,7 @@ class ToolboxTests(unittest.TestCase):
                 'version': '0.1.21', 'env': {}}}}
             path.write_text(json.dumps(config), encoding='utf-8')
             with patch.object(self.toolbox, 'latest_version', return_value='0.1.22'), \
-                    patch.object(self.toolbox, 'upgrade_target', return_value=0), \
+                    patch.object(self.toolbox, 'upgrade_target', return_value={'exit_code': 0}), \
                     patch.object(self.toolbox, 'detect_version', return_value='0.1.22'):
                 report = self.toolbox.update_providers(
                     json.loads(path.read_text(encoding='utf-8')), path, check=False)
@@ -292,12 +307,14 @@ class ToolboxTests(unittest.TestCase):
                 'version': '0.1.21', 'env': {}}}}
             path.write_text(json.dumps(config), encoding='utf-8')
             with patch.object(self.toolbox, 'latest_version', return_value='0.1.22'), \
-                    patch.object(self.toolbox, 'upgrade_target', return_value=1), \
+                    patch.object(self.toolbox, 'upgrade_target',
+                                 return_value={'exit_code': 1, 'output': 'npm ERR! boom'}), \
                     patch.object(self.toolbox, 'detect_version', return_value='0.1.21'):
                 report = self.toolbox.update_providers(
                     json.loads(path.read_text(encoding='utf-8')), path, check=False)
             self.assertEqual(report[0]['action'], 'failed')
             self.assertEqual(report[0]['exit_code'], 1)
+            self.assertIn('npm ERR!', report[0]['detail'])
 
 
 if __name__ == '__main__':

@@ -18,6 +18,11 @@ The channel is inferred from the configured command: `bsk update` for BrowserSki
 the version is read back from the tool and written into `runtime.json`, so `status` shows what is
 actually installed.
 
+A uv-created virtualenv ships without pip; `update` bootstraps it with `ensurepip` before installing.
+For pip-installed providers the version is read from `dist-info/METADATA`, because some CLIs print
+their harness version from `--version` rather than the package version. A failed upgrade carries
+`exit_code` and a bounded `detail` tail of the command output.
+
 The BrowserSkill extension is a separate `ext-v<version>` release. `update` compares the unpacked
 `manifest.json` with the CLI version, downloads the matching zip, and swaps the `bsk_extension`
 directory, renaming the previous one to `extension.backup-<timestamp>`. A browser that already
