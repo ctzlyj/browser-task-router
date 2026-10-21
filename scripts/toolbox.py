@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Cross-platform launcher for the browser + interface automation toolbox.
 
-Three deliberately small jobs:
+Four deliberately small jobs:
 
 1. status    - which configured executables exist, and their versions.
 2. run       - launch a configured executable with literal arguments and the
                child exit code intact. No shell string building.
 3. eval-url  - ask the configured provider to fetch a URL or run JavaScript
                inside a real page context.
+4. update    - compare the configured tools with their upstream releases and,
+               unless --check is given, install the newer version.
 
 Configuration is read from BROWSER_TOOLBOX_CONFIG or, by default, from
 <config dir>/browser-task-router/runtime.json. Generate it with
@@ -21,14 +23,18 @@ is not silently lost, and the exit code is truthful.
 import argparse
 import copy
 import ctypes
+import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
+import zipfile
 
 sys.dont_write_bytecode = True
 
@@ -52,15 +58,27 @@ def default_config_path():
 
 
 def load_config(path=None):
-    target = Path(path).expanduser() if path else default_config_path()
-    if not target.is_file() and LEGACY_CONFIG.is_file():
-        target = LEGACY_CONFIG
+    target = config_file(path)
     if not target.is_file():
         raise FileNotFoundError(
             'No toolbox config at ' + str(target)
             + '. Run "python scripts/setup.py" or set ' + CONFIG_ENV + '.'
         )
     return json.loads(target.read_text(encoding='utf-8-sig'))
+
+
+def config_file(path=None):
+    """Resolve the runtime.json actually in use, including the legacy fallback."""
+    target = Path(path).expanduser() if path else default_config_path()
+    if not target.is_file() and LEGACY_CONFIG.is_file():
+        target = LEGACY_CONFIG
+    return target
+
+
+def save_config(path, config):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 def resolve_command(provider):
@@ -119,6 +137,349 @@ def inspect_provider(provider):
         'version': provider.get('version'),
         'connection': 'not_probed',
     }
+
+
+PIP_PACKAGES = {
+    'browser-use': 'browser-use',
+    'browser-act': 'browser-act-cli',
+}
+BSK_REPO = 'Tencent/BrowserSkill'
+MANUAL_UPDATE_HINT = (
+    'No package manager is detectable for this provider; update it with its own '
+    'installer and re-run scripts/setup.py --force.'
+)
+
+
+def compare_versions(left, right):
+    """Compare two dotted versions; missing or unparsable parts count as zero."""
+    def numbers(value):
+        result = []
+        current = ''
+        for character in str(value or ''):
+            if character.isdigit():
+                current += character
+            elif current:
+                result.append(int(current))
+                current = ''
+        if current:
+            result.append(int(current))
+        return result
+
+    first, second = numbers(left), numbers(right)
+    width = max(len(first), len(second))
+    first.extend([0] * (width - len(first)))
+    second.extend([0] * (width - len(second)))
+    return (first > second) - (first < second)
+
+
+def run_capture(command, timeout=60, cwd=None):
+    environment = os.environ.copy()
+    environment.setdefault('PYTHONUTF8', '1')
+    environment.setdefault('PYTHONIOENCODING', 'utf-8')
+    options = {'env': environment, 'capture_output': True, 'text': True,
+               'encoding': 'utf-8', 'errors': 'replace', 'timeout': timeout,
+               'shell': False}
+    if cwd and Path(str(cwd)).expanduser().is_dir():
+        options['cwd'] = str(cwd)
+    if os.name == 'nt' and hasattr(subprocess, 'CREATE_NO_WINDOW'):
+        options['creationflags'] = subprocess.CREATE_NO_WINDOW
+    return subprocess.run([str(item) for item in command], **options)
+
+
+def npm_cli_script(node_executable):
+    """Find npm-cli.js next to the node executable used by a provider."""
+    node = Path(str(node_executable)).expanduser()
+    for candidate in (
+        node.parent / 'node_modules' / 'npm' / 'bin' / 'npm-cli.js',
+        node.parent.parent / 'lib' / 'node_modules' / 'npm' / 'bin' / 'npm-cli.js',
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def venv_python(executable):
+    """Return the python of the virtualenv that owns this console script."""
+    script = Path(str(executable)).expanduser()
+    if script.parent.name == 'Scripts':
+        candidate = script.parent / 'python.exe'
+    elif script.parent.name == 'bin':
+        candidate = script.parent / 'python'
+    else:
+        return None
+    return str(candidate) if candidate.is_file() else None
+
+
+def update_target(name, provider):
+    """Describe how a provider is upgraded: bsk self-update, npm or pip."""
+    command = [str(item) for item in provider.get('command') or []]
+    if not command:
+        return None
+    if name == 'browser-skill' or Path(command[0]).name.lower().startswith('bsk'):
+        return {'kind': 'bsk', 'package': 'browser-skill'}
+    for item in command[1:]:
+        normalized = str(item).replace('\\', '/')
+        if '/node_modules/' not in normalized:
+            continue
+        prefix, relative = normalized.split('/node_modules/', 1)
+        segments = [segment for segment in relative.split('/') if segment]
+        if not segments:
+            continue
+        package = '/'.join(segments[:2]) if segments[0].startswith('@') else segments[0]
+        return {'kind': 'npm', 'package': package, 'prefix': prefix or None, 'node': command[0]}
+    python = venv_python(command[0])
+    if python and name in PIP_PACKAGES:
+        return {'kind': 'pip', 'package': PIP_PACKAGES[name], 'python': python}
+    return None
+
+
+def latest_npm_version(target):
+    npm = npm_cli_script(target['node'])
+    if not npm:
+        return None
+    result = run_capture([target['node'], npm, 'view', target['package'], 'version'],
+                         timeout=90, cwd=target.get('prefix'))
+    if result.returncode != 0:
+        return None
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return lines[-1] if lines else None
+
+
+def latest_pip_version(target):
+    url = 'https://pypi.org/pypi/' + target['package'] + '/json'
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            version = json.load(response).get('info', {}).get('version')
+        if version:
+            return version
+    except (OSError, ValueError):
+        pass
+    result = run_capture([target['python'], '-m', 'pip', 'index', 'versions', target['package']],
+                         timeout=120)
+    for line in result.stdout.splitlines():
+        if line.strip().lower().startswith('available versions:'):
+            versions = line.split(':', 1)[1].strip()
+            return versions.split(',')[0].strip() or None
+    return None
+
+
+def latest_version(target, provider):
+    """Ask the upstream channel for the newest version it publishes."""
+    if target['kind'] == 'bsk':
+        result = execute(provider, ['update', '--check', '--json'], capture=True, timeout=90)
+        output = (result.stdout or '') + (result.stderr or '')
+        try:
+            return json.loads(result.stdout.strip() or '{}').get('latest_version')
+        except ValueError:
+            pass
+        match = re.search(r'"latest_version"\s*:\s*"([^"]+)"', output)
+        return match.group(1) if match else None
+    if target['kind'] == 'npm':
+        return latest_npm_version(target)
+    if target['kind'] == 'pip':
+        return latest_pip_version(target)
+    return None
+
+
+def detect_version(provider):
+    """Ask an installed tool for its own version; None when it cannot answer.
+
+    Some CLIs print an upgrade notice before the version, so a line that is
+    nothing but a version wins over the last number anywhere in the output.
+    """
+    for probe in (['--version'], ['version']):
+        try:
+            result = execute(provider, probe, capture=True, timeout=45)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        output = (result.stdout or '') + (result.stderr or '')
+        for line in reversed(output.splitlines()):
+            if re.match(r'^v?\d+\.\d+(?:\.\d+)?$', line.strip(), re.IGNORECASE):
+                return line.strip()
+        matches = re.findall(r'\d+\.\d+(?:\.\d+)?', output)
+        if matches:
+            return matches[-1]
+    return None
+
+
+def upgrade_target(target, provider):
+    """Install the newest release for one provider and return the exit code."""
+    if target['kind'] == 'bsk':
+        return execute(provider, ['update', '--yes', '--json'], timeout=900).returncode
+    if target['kind'] == 'npm':
+        npm = npm_cli_script(target['node'])
+        if not npm:
+            raise RuntimeError('Cannot find npm next to ' + str(target['node']))
+        command = [target['node'], npm, 'install', '--prefix', target['prefix'] or '.',
+                   target['package'] + '@latest', '--no-audit', '--no-fund',
+                   '--loglevel', 'error']
+        return run_capture(command, timeout=1200, cwd=target.get('prefix')).returncode
+    if target['kind'] == 'pip':
+        return run_capture([target['python'], '-m', 'pip', 'install', '--upgrade',
+                            target['package']], timeout=1800).returncode
+    raise RuntimeError('No updater for ' + str(target.get('kind')))
+
+
+def extension_directory(config):
+    value = config.get('bsk_extension')
+    return Path(value).expanduser() if value else None
+
+
+def extension_version(config):
+    directory = extension_directory(config)
+    if directory is None:
+        return None
+    manifest = directory / 'manifest.json'
+    if not manifest.is_file():
+        return None
+    try:
+        return json.loads(manifest.read_text(encoding='utf-8-sig')).get('version')
+    except (OSError, ValueError):
+        return None
+
+
+def extension_asset_url(version):
+    version = str(version).lstrip('v')
+    tag = 'ext-v' + version
+    name = 'browser-skill-extension-v' + version + '-chrome.zip'
+    return 'https://github.com/' + BSK_REPO + '/releases/download/' + tag + '/' + name
+
+
+def extension_status(config, cli_version):
+    """Compare the unpacked extension with the release that ships beside the CLI."""
+    directory = extension_directory(config)
+    if directory is None:
+        return {'installed': None, 'latest': cli_version, 'action': 'not_configured',
+                'hint': 'Set bsk_extension in runtime.json to manage the unpacked extension.'}
+    installed = extension_version(config)
+    if installed is None:
+        return {'installed': None, 'latest': cli_version, 'action': 'not_found',
+                'hint': 'No readable manifest.json in ' + str(directory)}
+    if not cli_version:
+        return {'installed': installed, 'latest': None, 'action': 'unknown'}
+    action = 'update_available' if compare_versions(cli_version, installed) > 0 else 'up_to_date'
+    status = {'installed': installed, 'latest': cli_version, 'action': action,
+              'note': 'The extension ships with the bsk release; reload it in the browser '
+                      'before the next session.'}
+    if action == 'update_available':
+        status['download'] = extension_asset_url(cli_version)
+    return status
+
+
+def extract_archive(payload, destination):
+    """Extract a release zip, refusing absolute or parent-escaping members."""
+    root = Path(destination).resolve()
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        for member in archive.infolist():
+            target = (root / member.filename).resolve()
+            if target != root and root not in target.parents:
+                raise RuntimeError('Refusing unsafe path in extension archive: ' + member.filename)
+        archive.extractall(root)
+    return root
+
+
+def install_extension(config, version, timeout=180):
+    """Download one extension release and swap it in, keeping the previous copy."""
+    directory = extension_directory(config)
+    if directory is None:
+        raise RuntimeError('This config has no bsk_extension to update')
+    with urllib.request.urlopen(extension_asset_url(version), timeout=timeout) as response:
+        payload = response.read()
+    if not payload.startswith(b'PK'):
+        raise RuntimeError('Extension download did not return a zip archive')
+    staging = Path(tempfile.mkdtemp(prefix='bsk-extension-'))
+    try:
+        root = extract_archive(payload, staging)
+        if not (root / 'manifest.json').is_file():
+            children = [child for child in root.iterdir() if child.is_dir()]
+            if len(children) == 1 and (children[0] / 'manifest.json').is_file():
+                root = children[0]
+            else:
+                raise RuntimeError('Extension archive layout is not recognised')
+        manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8-sig'))
+        if manifest.get('name') != 'BrowserSkill':
+            raise RuntimeError('Downloaded archive is not the BrowserSkill extension')
+        staged = directory.with_name(directory.name + '.incoming')
+        try:
+            if staged.exists():
+                shutil.rmtree(staged)
+            shutil.copytree(root, staged)
+            backup = None
+            if directory.exists():
+                backup = directory.with_name(
+                    directory.name + '.backup-' + time.strftime('%Y%m%d-%H%M%S'))
+                directory.rename(backup)
+            staged.rename(directory)
+        except OSError:
+            shutil.rmtree(staged, ignore_errors=True)
+            raise
+        return {'installed': manifest.get('version'),
+                'backup': str(backup) if backup else None}
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def update_providers(config, config_path=None, only=None, check=True):
+    """Report or install upstream updates for every configured provider."""
+    providers = config.get('providers', {})
+    if only:
+        unknown = [name for name in only if name not in providers]
+        if unknown:
+            raise KeyError('Unknown provider: ' + ', '.join(unknown))
+        names = [name for name in providers if name in only]
+    else:
+        names = list(providers)
+    reports = []
+    changed = False
+    for name in names:
+        provider = providers[name]
+        report = {'provider': name,
+                  'installation': inspect_provider(provider)['installation'],
+                  'installed': provider.get('version')}
+        target = update_target(name, provider)
+        if target is None:
+            report.update({'kind': 'manual', 'action': 'manual', 'hint': MANUAL_UPDATE_HINT})
+            reports.append(report)
+            continue
+        report['kind'] = target['kind']
+        report['package'] = target['package']
+        latest = latest_version(target, provider)
+        report['latest'] = latest
+        if latest is None:
+            report['action'] = 'unknown'
+        elif compare_versions(latest, report['installed']) > 0:
+            report['action'] = 'update_available'
+        else:
+            report['action'] = 'up_to_date'
+        if name == 'browser-skill':
+            report['extension'] = extension_status(config, latest)
+        if report['action'] == 'update_available' and not check:
+            try:
+                code = upgrade_target(target, provider)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                report.update({'action': 'failed', 'error': str(error)})
+            else:
+                detected = detect_version(provider) or latest
+                report['installed_after'] = detected
+                if code == 0 or compare_versions(detected, latest) >= 0:
+                    report['action'] = 'updated'
+                    if provider.get('version') != detected:
+                        provider['version'] = detected
+                        changed = True
+                else:
+                    report.update({'action': 'failed', 'exit_code': code})
+        extension = report.get('extension')
+        if not check and extension and extension.get('action') == 'update_available':
+            try:
+                extension.update(install_extension(config, extension['latest']))
+            except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+                extension.update({'action': 'failed', 'error': str(error)})
+            else:
+                extension['action'] = 'updated'
+        reports.append(report)
+    if changed:
+        save_config(config_file(config_path), config)
+    return reports
 
 
 def owned_browser_config(config):
@@ -332,6 +693,11 @@ def build_parser():
 
     subparsers.add_parser('browser-endpoint', help='Start or reuse the owned headless Chromium and print its CDP endpoint')
 
+    update_parser = subparsers.add_parser('update', help='Check or install upstream tool updates')
+    update_parser.add_argument('--check', action='store_true', help='Only report; change nothing')
+    update_parser.add_argument('--only', action='append',
+                               help='Restrict to these providers (repeatable)')
+
     eval_parser = subparsers.add_parser('eval-url', help='Read a URL or run JavaScript in a page context')
     eval_parser.add_argument('--with', dest='tool', required=True, help='Provider name to use')
     eval_parser.add_argument('--url', help='Fetch this URL from inside the page context')
@@ -356,6 +722,14 @@ def main(argv=None):
 
     config = load_config(args.config)
     providers = config.get('providers', {})
+
+    if args.operation == 'update':
+        report = update_providers(config, args.config, only=args.only or None, check=args.check)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        failed = [item for item in report
+                  if item.get('action') == 'failed'
+                  or (item.get('extension') or {}).get('action') == 'failed']
+        return 1 if failed else 0
 
     if args.operation == 'status':
         if args.provider:

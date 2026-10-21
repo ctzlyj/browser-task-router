@@ -1,11 +1,14 @@
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'toolbox.py'
@@ -146,6 +149,154 @@ class ToolboxTests(unittest.TestCase):
                 self.toolbox.ensure_bsk_daemon(config)
                 spawn.assert_called_once()
                 self.assertEqual(spawn.call_args.args[0][-3:], ['daemon', 'start', '--foreground'])
+
+    def test_compare_versions_orders_numeric_parts(self):
+        self.assertGreater(self.toolbox.compare_versions('0.3.3', '0.3.0'), 0)
+        self.assertLess(self.toolbox.compare_versions('0.1.9', '0.1.21'), 0)
+        self.assertEqual(self.toolbox.compare_versions('1.1.3', '1.1.3.0'), 0)
+
+    def test_detect_version_ignores_an_upgrade_notice(self):
+        output = 'Update available for @playwright/cli: 0.1.21 -> 0.1.22\n\n0.1.21\n'
+        with patch.object(self.toolbox, 'execute',
+                          return_value=subprocess.CompletedProcess([], 0, output, '')):
+            self.assertEqual(self.toolbox.detect_version({'command': [sys.executable]}), '0.1.21')
+
+    def test_detect_version_reads_a_prefixed_version(self):
+        with patch.object(self.toolbox, 'execute',
+                          return_value=subprocess.CompletedProcess([], 0, 'bsk 0.3.3\n', '')):
+            self.assertEqual(self.toolbox.detect_version({'command': [sys.executable]}), '0.3.3')
+
+    def test_update_target_detects_bsk_self_update(self):
+        target = self.toolbox.update_target('browser-skill', {'command': ['C:/tools/bsk/bsk.exe']})
+        self.assertEqual(target['kind'], 'bsk')
+
+    def test_update_target_reads_scoped_npm_package_and_prefix(self):
+        provider = {'command': ['C:/node/node.exe',
+                    'D:/tools/node/node_modules/@playwright/cli/playwright-cli.js']}
+        target = self.toolbox.update_target('playwright-cli', provider)
+        self.assertEqual(target['kind'], 'npm')
+        self.assertEqual(target['package'], '@playwright/cli')
+        self.assertEqual(target['prefix'], 'D:/tools/node')
+
+    def test_update_target_finds_the_virtualenv_python(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / 'Scripts'
+            scripts.mkdir()
+            python = scripts / ('python.exe' if os.name == 'nt' else 'python')
+            python.write_bytes(b'')
+            provider = {'command': [str(scripts / 'browser-use.exe')]}
+            target = self.toolbox.update_target('browser-use', provider)
+        self.assertEqual(target['kind'], 'pip')
+        self.assertEqual(target['package'], 'browser-use')
+        self.assertEqual(Path(target['python']).name, python.name)
+
+    def test_update_target_is_none_without_a_package_manager(self):
+        self.assertIsNone(self.toolbox.update_target('custom', {'command': ['/opt/custom/tool']}))
+
+    def test_extension_status_reports_a_pending_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'manifest.json').write_text(
+                json.dumps({'name': 'BrowserSkill', 'version': '0.3.0'}), encoding='utf-8')
+            status = self.toolbox.extension_status({'bsk_extension': str(root)}, '0.3.3')
+        self.assertEqual(status['action'], 'update_available')
+        self.assertIn('ext-v0.3.3', status['download'])
+
+    def test_extension_status_is_quiet_when_current(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'manifest.json').write_text(
+                json.dumps({'name': 'BrowserSkill', 'version': '0.3.3'}), encoding='utf-8')
+            status = self.toolbox.extension_status({'bsk_extension': str(root)}, '0.3.3')
+        self.assertEqual(status['action'], 'up_to_date')
+        self.assertNotIn('download', status)
+
+    def test_extension_status_explains_an_unconfigured_directory(self):
+        self.assertEqual(self.toolbox.extension_status({}, '0.3.3')['action'], 'not_configured')
+
+    def test_archive_extraction_rejects_parent_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w') as archive:
+                archive.writestr('../escape.txt', 'x')
+            with self.assertRaises(RuntimeError):
+                self.toolbox.extract_archive(buffer.getvalue(), Path(directory) / 'target')
+            self.assertFalse((Path(directory) / 'escape.txt').exists())
+
+    def test_install_extension_swaps_and_keeps_a_backup(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def read(self):
+                return self.payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exception):
+                return False
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extension = root / 'extension'
+            extension.mkdir()
+            (extension / 'manifest.json').write_text(
+                json.dumps({'name': 'BrowserSkill', 'version': '0.3.0'}), encoding='utf-8')
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w') as archive:
+                archive.writestr('manifest.json',
+                                 json.dumps({'name': 'BrowserSkill', 'version': '0.3.3'}))
+            with patch.object(self.toolbox.urllib.request, 'urlopen',
+                              return_value=Response(buffer.getvalue())):
+                result = self.toolbox.install_extension({'bsk_extension': str(extension)}, '0.3.3')
+            self.assertEqual(result['installed'], '0.3.3')
+            self.assertTrue(Path(result['backup']).is_dir())
+            manifest = json.loads((extension / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual(manifest['version'], '0.3.3')
+
+    def test_check_mode_reports_without_writing_the_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'runtime.json'
+            original = {'providers': {'browser-skill': {
+                'command': ['bsk.exe'], 'version': '0.3.0', 'env': {}}}}
+            path.write_text(json.dumps(original), encoding='utf-8')
+            with patch.object(self.toolbox, 'latest_version', return_value='0.3.3'):
+                report = self.toolbox.update_providers(
+                    json.loads(path.read_text(encoding='utf-8')), path, check=True)
+            self.assertEqual(report[0]['action'], 'update_available')
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), original)
+
+    def test_apply_refreshes_the_recorded_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'runtime.json'
+            config = {'providers': {'playwright-cli': {
+                'command': [sys.executable, directory + '/node_modules/@playwright/cli/cli.js'],
+                'version': '0.1.21', 'env': {}}}}
+            path.write_text(json.dumps(config), encoding='utf-8')
+            with patch.object(self.toolbox, 'latest_version', return_value='0.1.22'), \
+                    patch.object(self.toolbox, 'upgrade_target', return_value=0), \
+                    patch.object(self.toolbox, 'detect_version', return_value='0.1.22'):
+                report = self.toolbox.update_providers(
+                    json.loads(path.read_text(encoding='utf-8')), path, check=False)
+            self.assertEqual(report[0]['action'], 'updated')
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(saved['providers']['playwright-cli']['version'], '0.1.22')
+
+    def test_failed_upgrade_is_reported_as_failed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'runtime.json'
+            config = {'providers': {'playwright-cli': {
+                'command': [sys.executable, directory + '/node_modules/@playwright/cli/cli.js'],
+                'version': '0.1.21', 'env': {}}}}
+            path.write_text(json.dumps(config), encoding='utf-8')
+            with patch.object(self.toolbox, 'latest_version', return_value='0.1.22'), \
+                    patch.object(self.toolbox, 'upgrade_target', return_value=1), \
+                    patch.object(self.toolbox, 'detect_version', return_value='0.1.21'):
+                report = self.toolbox.update_providers(
+                    json.loads(path.read_text(encoding='utf-8')), path, check=False)
+            self.assertEqual(report[0]['action'], 'failed')
+            self.assertEqual(report[0]['exit_code'], 1)
 
 
 if __name__ == '__main__':

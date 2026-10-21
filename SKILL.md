@@ -17,6 +17,9 @@ python scripts/setup.py          # detect tools, write runtime.json, register al
 python scripts/toolbox.py status # installed / missing per provider
 ```
 
+`python scripts/toolbox.py update --check` reports newer upstream releases; drop `--check` to install
+them, including the matching BrowserSkill extension (old extension kept as `extension.backup-<time>`).
+
 Read `references/providers.md` for the install links and exact entrypoints.
 Installed is not the same as connected, and connected is not the same as a usable logged-in session:
 check the real account before doing anything that matters.

@@ -49,11 +49,32 @@ python scripts/toolbox.py eval-url --with webcli --url "https://example.com/api/
 python scripts/toolbox.py eval-url --with webcli --code "return document.title"
 ```
 
+## 更新上游工具
+
+上游更新不会自己进来（除了 bsk 自己的定时自更新）。下面是统一入口，先看一眼再决定要不要装：
+
+```bash
+python scripts/toolbox.py update --check      # 只报告，不改任何东西
+python scripts/toolbox.py update              # 装所有可识别的上游更新
+python scripts/toolbox.py update --only webcli playwright-cli
+```
+
+它会按安装形态自己判断怎么升级：bsk 走 `bsk update`，npm 装的（`node_modules/...`）走
+`npm install <包>@latest --prefix <同一个前缀>`，venv 装的（`Scripts/`、`bin/`）走
+`<venv>/python -m pip install --upgrade`。升完会回读版本并写回 `runtime.json`，`status` 里看到的就是新版本。
+
+BrowserSkill 的扩展是随机发布的独立压缩包（`ext-v<版本>`），`update` 会一起比对、下载并替换
+`bsk_extension` 指向的目录，旧目录改名为 `extension.backup-<时间>` 保留。扩展文件在你下一次打开
+Agent Window / 重新加载扩展时才生效，正在跑的浏览器需要重开。
+
+`update --check` 返回 `unknown` 表示连不上上游渠道（没网、没配 registry、包名不在 PyPI）；
+返回 `manual` 表示这个 provider 不是 bsk/npm/venv 形态，需要用你自己的安装器升级。
+
 ## 目录
 
 ```text
 SKILL.md                      # 给 Agent 的主入口
-scripts/toolbox.py            # status / run / eval-url / sync-file
+scripts/toolbox.py            # status / run / eval-url / browser-endpoint / update / sync-file
 scripts/setup.py              # 探测工具、生成配置、注册别名
 references/                   # 每个工具的用法，以及 providers.md、maintenance.md
 docs/interface-first.md       # 接口优先自动化的做法
