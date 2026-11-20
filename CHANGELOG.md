@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 - 2026-11-20
+
+- Routing now selects the fastest reliable path by end-to-end completion time instead of defaulting to
+  interface-first or WebCLI. Bulk structured reads still favour interfaces; one-off UI actions may use
+  BrowserSkill or Playwright directly, and repeated queries should be batched in one process.
+- Added routing acceptance scenarios and documentation regression tests for the speed tradeoffs.
+
 ## 0.2.0 - 2026-10-21
 
 - `toolbox.py update`: one command to compare and install upstream releases. The channel is inferred

@@ -4,14 +4,15 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| **WebCLI** | 在已登录的真实浏览器里调用站点自己的 HTTP 接口。**接口优先**的主力，能调接口就不点页面 |
+| **WebCLI** | 在已登录的真实浏览器里调用站点自己的 HTTP 接口；已有适配器或批量接口取数时优先评估 |
 | **腾讯 BrowserSkill** | 接管一个可观察的浏览器会话，适合人工接管、边看边做 |
 | **Browser-Use** | 探索未知站点、多步导航、脚本化操作 |
 | **Browser-Act** | Skill 驱动的浏览器动作，支持本地 / 远程模式 |
 | **Playwright CLI / MCP** | 确定性 UI 测试、tracing、网络分析、给 MCP 客户端用 |
 
-核心思路：**能用接口就用接口**。页面本身就是在渲染站点请求回来的数据，直接调同一个接口，拿到的是
-结构化数据、稳定的字段和可批量处理的空间；点页面只留给登录、探索和确实没有接口的场景。
+核心思路：**按任务选择最快且可靠的路径**，不预设接口或点击优先。比较发现接口、登录、工具启动、执行、
+验证和恢复的总耗时：批量结构化数据通常走接口；一次性、没有现成接口的页面操作可以直接点击；多次
+查询尽量放进单进程复用登录态和连接，避免反复启动 CLI。
 
 ## 安装
 
@@ -42,7 +43,7 @@ python scripts/toolbox.py run playwright-cli -- -s=demo open https://example.com
 python scripts/toolbox.py browser-endpoint
 ```
 
-接口优先的调用方式（在页面上下文里发请求，自动带上页面自己的会话）：
+接口取数的调用方式（适合已有接口、批量结构化数据，在页面上下文里自动带上会话）：
 
 ```bash
 python scripts/toolbox.py eval-url --with webcli --url "https://example.com/api/list?page=1"
@@ -81,7 +82,7 @@ SKILL.md                      # 给 Agent 的主入口
 scripts/toolbox.py            # status / run / eval-url / browser-endpoint / update / sync-file
 scripts/setup.py              # 探测工具、生成配置、注册别名
 references/                   # 每个工具的用法，以及 providers.md、maintenance.md
-docs/interface-first.md       # 接口优先自动化的做法
+docs/interface-first.md       # 接口自动化与发现方法（按需选用）
 docs/routing-scenarios.md     # 路由验收提示词
 tests/                        # 单元测试
 ```
@@ -94,6 +95,7 @@ tests/                        # 单元测试
 
 ## 设计取向
 
+- **速度按任务判断。** 不默认 WebCLI、接口或点击；选择端到端最快且可靠的路径。
 - **工具箱，不是白名单。** 现有能力不够时，Agent 可以自己写任务内的脚本或换工具。
 - **不设审批门。** 工具选择、切换、诊断和恢复不需要额外确认；只在身份、权限或真的走不通时才问。
 - **不吞参数、不丢输出。** 统一走原生 argv，退出码原样透传。

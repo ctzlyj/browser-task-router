@@ -1,8 +1,9 @@
 # WebCLI
 
 Make any website a CLI. WebCLI drives a real, already logged-in browser and exposes both page actions and
-the site's own HTTP interfaces. This is the default choice when the goal is "read or write through the
-site", because it reuses the real session instead of rebuilding authentication.
+the site's own HTTP interfaces. Use it when a validated adapter or known interface plus session reuse is the
+fastest reliable route; it is an option, not a blanket default. For one-off UI actions, compare a direct UI
+path before spending time on interface discovery.
 
 ## Check it
 
@@ -20,14 +21,14 @@ python scripts/toolbox.py run webcli -- info <name>
 
 ## Two ways to work
 
-**Adapter commands** are prebuilt, parameterised calls for a known site. Prefer them when they exist:
+**Adapter commands** are prebuilt, parameterised calls for a known site. Use them when they are ready and reduce total completion time:
 
 ```bash
 python scripts/toolbox.py run webcli -- <site> <command> <args>
 ```
 
 **Direct interface calls** run in the active page context, so the request carries the page's own cookies and
-session. This is the interface-first path:
+session. This is the direct interface path:
 
 ```bash
 python scripts/toolbox.py eval-url --with webcli --url "https://example.com/api/list?page=1"
@@ -35,8 +36,8 @@ python scripts/toolbox.py eval-url --with webcli --code "return document.title"
 ```
 
 Inside the snippet you get normal page JavaScript: `fetch`, `document`, `window`, and any framework on the
-page. Use it to call an interface the page itself calls, then parse the JSON you get back. Prefer this over
-repeated clicking whenever the page has a stable interface behind it.
+page. Use it to call an interface the page itself calls, then parse the JSON you get back. It usually beats
+repeated clicking for bulk or structured reads. For many queries, batch in one process to avoid repeated startup.
 
 Useful page operators for the parts interfaces cannot cover: `browser open`, `browser get`, `browser click`,
 `browser fill`, `browser network` (inspect requests), `browser extract`, `browser screenshot`.

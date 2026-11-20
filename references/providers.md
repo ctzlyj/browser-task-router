@@ -14,7 +14,7 @@ missing, install it from the link below and re-run `python scripts/setup.py --fo
 
 | Provider | Kind | Upstream | Typical entry |
 | --- | --- | --- | --- |
-| WebCLI | browser-context | interface-first, session reuse | `browser eval`, `browser get`, `browser network` |
+| WebCLI | browser-context | known interfaces, adapters, session reuse | `browser eval`, `browser get`, `browser network` |
 | BrowserSkill | browser-context | https://github.com/Tencent/BrowserSkill | `session start`, `status`, `stop` |
 | Browser-Use | browser-context | https://github.com/browser-use/browser-use | Python helpers on stdin |
 | Browser-Act | browser-context | https://github.com/browser-act/skills | `get-skills`, skill actions |

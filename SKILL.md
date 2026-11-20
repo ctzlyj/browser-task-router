@@ -1,6 +1,6 @@
 ---
 name: browser-task-router
-description: "One router for browser and interface automation: WebCLI, Tencent BrowserSkill, Browser-Use, Browser-Act and Playwright CLI/MCP, with interface-first automation preferred over clicking. Use when a task needs a logged-in website, internal HTTP interface, scraping, downloads/uploads, bulk operations, cross-browser tests or a workflow spanning several browser tools."
+description: "One router for browser and interface automation: WebCLI, Tencent BrowserSkill, Browser-Use, Browser-Act and Playwright CLI/MCP, selecting the fastest reliable path for each task. Use when a task needs a logged-in website, internal HTTP interface, scraping, downloads/uploads, bulk operations, cross-browser tests or a workflow spanning several browser tools."
 metadata:
   short_description: "Route browser + interface automation across WebCLI, BrowserSkill, Browser-Use, Browser-Act and Playwright"
 ---
@@ -8,6 +8,9 @@ metadata:
 # Browser + interface router
 
 Interpret the goal yourself and pick or combine capabilities. The user describes a goal, not a tool.
+Choose the fastest reliable path for the actual task; do not default to WebCLI, interface calls or UI
+clicking. Optimize end-to-end completion time: discovery, authentication, startup, execution, verification
+and recovery. A ready session or validated helper usually beats building a new path.
 This is a toolbox, not a whitelist or a task ceiling: add task-local helpers when they fit.
 
 ## First run
@@ -26,17 +29,22 @@ check the real account before doing anything that matters.
 
 ## Pick the right capability
 
-| Goal | Reach for |
+| Goal | Fastest suitable path |
 | --- | --- |
-| Logged-in site, call its own HTTP interfaces, bulk read or write | **WebCLI** - interface-first, reuses the real session |
-| Borrow a user-controlled browser tab, human handoff, live observation | **BrowserSkill** |
-| Explore an unknown site, multi-step navigation, scripted browser work | **Browser-Use** |
+| Static or public HTTP content | Plain HTTP request; do not start a browser |
+| Validated adapter or known site interface, bulk structured read/write | **WebCLI adapter** or a task-local HTTP helper, reusing the real session |
+| Many queries where repeated CLI startup dominates | Batch in a **single process**, with connection reuse and bounded concurrency |
+| A one-off UI action with no known endpoint | **BrowserSkill** for an existing observed session, or **Playwright** for a task-owned deterministic run |
+| Explore an unknown site or multi-step navigation | **Browser-Use** or **Playwright**, whichever already has a usable session and needs less discovery |
 | Skill-driven actions, local or remote/cloud browser modes | **Browser-Act** |
 | Deterministic UI tests, tracing, network inspection, MCP clients | **Playwright CLI / MCP** |
-| Static or public HTTP content | Plain HTTP request first; do not start a browser |
+| Borrow a user-controlled browser tab, human handoff, live observation | **BrowserSkill** |
 
-Interface-first beats clicking: when a page is backed by an HTTP interface you can call, call it, and keep
-page clicking for login, exploration or cases the interface truly cannot cover. See `docs/interface-first.md`.
+Choose by total time, not ideology. Interface calls usually win for bulk structured data; a visible click can
+win for a one-off UI action with no known endpoint. Do not reverse-engineer an endpoint merely to avoid a
+click, and do not replay clicks for bulk data merely to avoid using an interface. When several queries would
+repeat CLI startup and authentication, run them in a single process instead. See `docs/interface-first.md`
+for interface discovery when that is the faster path.
 
 ## Compose across tools without losing state
 

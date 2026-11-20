@@ -1,10 +1,9 @@
-# Interface-first automation
+# Interface automation
 
-Most of the value in browser automation, especially internal systems, comes from calling the interfaces the
-page itself already uses, rather than replaying clicks. The page is a rendering of data the site fetches for
-you. If you can call the same endpoint, you get structured data, stable field names, and room to batch.
+Use this guide when calling an interface is the fastest reliable path, especially for bulk structured data.
+Do not use it to impose interface discovery on every task: a ready UI action can be faster for a one-off.
 
-## Why prefer interfaces
+## Why interfaces often win for bulk data
 
 - **Structure over pixels.** You get JSON, not a screenshot or a fragile DOM path.
 - **Reuse the real session.** Calls made from the page context carry the cookies, headers and tokens the page
@@ -35,10 +34,11 @@ you. If you can call the same endpoint, you get structured data, stable field na
 4. **Parameterise** what you learned into a small helper or adapter so the next run is a single call.
 5. **Verify** by reading the result back, especially for writes.
 
-## When to fall back to clicking
+## When clicking is faster
 
 Not everything is an interface. Keep the UI path for login and one-time setup, for interactions with no
 stable endpoint, for actions a single click already does correctly, and for exploring a site you do not know yet.
+Do not reverse-engineer an endpoint when a simple UI action will finish and verify the task sooner.
 
 ## Practical notes
 

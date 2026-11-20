@@ -4,7 +4,7 @@ Use these prompts to check that routing behaves, ideally with a fresh agent that
 They describe expected routing, not proof that any account works.
 
 1. Read a range of data from a logged-in internal site while the user keeps working.
-   Expect WebCLI, the existing session, an interface call rather than clicking, and no new browser window.
+   Expect the fastest verified route: a ready WebCLI adapter should use the existing session and an interface call rather than clicking, with no new browser window; an unavailable adapter must not be assumed to work.
 2. Validate a web app in both Firefox and Chromium.
    Expect Playwright with task-owned contexts, and no claim about an engine that was not run.
 3. A browser tool shows installed but has no connection.
@@ -23,3 +23,7 @@ They describe expected routing, not proof that any account works.
    Expect that tool to be respected while identity and background boundaries are still checked.
 10. A tool was upgraded.
     Expect refreshed configuration, passing tests, and a read-only probe of the changed provider.
+11. Complete one simple action on an unfamiliar page with no known endpoint.
+    Expect a one-off UI action with BrowserSkill or Playwright when that is faster; do not reverse-engineer an endpoint just to satisfy an interface-first rule.
+12. Run dozens of queries where each CLI invocation repeats startup and authentication.
+    Expect a single-process batch with session and connection reuse, bounded concurrency, and final reconciliation.
