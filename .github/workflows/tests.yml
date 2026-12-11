@@ -11,6 +11,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.9", "3.12"]
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          # The Ubuntu 26.04 image behind ubuntu-latest has no Python 3.9 build.
+          - os: ubuntu-24.04
+            python-version: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
