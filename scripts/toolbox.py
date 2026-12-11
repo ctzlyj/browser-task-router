@@ -128,15 +128,22 @@ def locate_executable(executable):
 
 
 def inspect_provider(provider):
-    command = provider.get('command') or []
-    executable = command[0] if command else None
-    located = locate_executable(executable)
-    return {
+    try:
+        command = resolve_command(provider)
+    except ValueError:
+        command = []
+    located = locate_executable(command[0]) if command else None
+    report = {
         'installation': 'installed' if located else 'missing',
         'resolved_executable': located,
         'version': provider.get('version'),
         'connection': 'not_probed',
     }
+    if located and Path(located).stem.lower() == 'node' and len(command) > 1:
+        entry = Path(command[1])
+        if entry.is_absolute() and entry.suffix.lower() in {'.js', '.cjs', '.mjs'} and not entry.is_file():
+            report.update(installation='missing', missing_entrypoint=str(entry))
+    return report
 
 
 PIP_PACKAGES = {

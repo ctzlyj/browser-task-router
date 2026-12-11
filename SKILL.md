@@ -13,19 +13,15 @@ clicking. Optimize end-to-end completion time: discovery, authentication, startu
 and recovery. A ready session or validated helper usually beats building a new path.
 This is a toolbox, not a whitelist or a task ceiling: add task-local helpers when they fit.
 
-## First run
+## Start with a usable session
 
-```bash
-python scripts/setup.py          # detect tools, write runtime.json, register aliases
-python scripts/toolbox.py status # installed / missing per provider
-```
+Check the tools exposed in the current host first, including built-in browser control and connectors.
+If a local tool is needed, run `python scripts/setup.py --check` to find existing entrypoints without
+launching them or writing configuration. `python scripts/toolbox.py status` checks registered commands;
+`{}` means the configuration has no providers. Read [providers](references/providers.md) for setup.
 
-`python scripts/toolbox.py update --check` reports newer upstream releases; drop `--check` to install
-them, including the matching BrowserSkill extension (old extension kept as `extension.backup-<time>`).
-
-Read `references/providers.md` for the install links and exact entrypoints.
-Installed is not the same as connected, and connected is not the same as a usable logged-in session:
-check the real account before doing anything that matters.
+Before using an authenticated site, verify the browser or profile, target host, and account with a
+small read. An installed command, visible extension, or successful public page does not verify that login.
 
 ## Pick the right capability
 
@@ -39,6 +35,7 @@ check the real account before doing anything that matters.
 | Skill-driven actions, local or remote/cloud browser modes | **Browser-Act** |
 | Deterministic UI tests, tracing, network inspection, MCP clients | **Playwright CLI / MCP** |
 | Borrow a user-controlled browser tab, human handoff, live observation | **BrowserSkill** |
+| Native app or browser controls that the available browser tools cannot reach | Host **Computer Use** |
 
 Choose by total time, not ideology. Interface calls usually win for bulk structured data; a visible click can
 win for a one-off UI action with no known endpoint. Do not reverse-engineer an endpoint merely to avoid a
@@ -58,14 +55,14 @@ for interface discovery when that is the faster path.
 
 ## Matters that actually bite
 
-- Choosing and switching tools, bounded diagnosis and recovery inside the current goal do not need another
-  permission question. Ask only when identity, new authority or a genuine dead end is at stake.
+- After a connection or attachment timeout, inspect session state once. Retry when the observation identifies
+  a recoverable cause; otherwise release the controller and try a verified alternative. If the user chose a
+  specific tool or signed-in profile, preserve that choice when recovering.
 - If a write times out or the response is lost, the result is unknown: read the remote state and the receipt
   before trying again. Switching tools is not permission to replay, and a login or permission error is not a
   reason to route around it with a different tool.
 - Credentials, tokens and personal profile data stay out of source, tests, logs, docs, screenshots, commits and
   replies. Do not paste a raw cookie into a script just because it is convenient.
-- A tool being installed does not prove a business account works. Verify with the real target before a batch.
 
 ## Finish clean
 

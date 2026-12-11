@@ -9,19 +9,20 @@ observation, human handoff and cases where you want the user watching the same s
 
 ```bash
 python scripts/toolbox.py status browser-skill
-python scripts/toolbox.py run browser-skill -- status
+python scripts/setup.py --check --only browser-skill
 ```
 
 ## Basic session
 
 ```bash
-python scripts/toolbox.py run browser-skill -- session start --json
 python scripts/toolbox.py run browser-skill -- browsers
-python scripts/toolbox.py run browser-skill -- session stop <session-id>
+python scripts/toolbox.py run browser-skill -- --scope <task-name> open https://example.com --browser <browser-id>
+python scripts/toolbox.py run browser-skill -- --scope <task-name> sync
+python scripts/toolbox.py run browser-skill -- --scope <task-name> close
 ```
 
-Keep the returned session id and use it for everything in this task. When several browsers are connected,
-pick an explicit verified browser id rather than whichever is first.
+Keep the same scope for the task. Confirm that the browser and profile match the requested login. Use the
+observed element references within that scope and refresh them with `sync` after a human handoff or timeout.
 
 If a daemon or connection is missing, start it deliberately and only once: probe status first, confirm nothing
 is already running, then start. A live but unresponsive daemon is a signal to read its logs, not a reason to

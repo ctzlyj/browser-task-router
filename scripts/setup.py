@@ -3,6 +3,7 @@
 
 Run once after installing your tools:
 
+    python scripts/setup.py --check  # inspect available entrypoints without writing
     python scripts/setup.py
 
 It probes PATH plus a few common install locations, records what it found in
@@ -75,15 +76,15 @@ PROVIDER_SPECS = [
         'kind': 'browser-context',
         'description': 'Drive a real logged-in browser and call site interfaces from page context.',
         'guide': 'references/webcli.md',
-        'probes': [['webcli', '--version']],
-        'candidates': ['@jd/webcli/dist/src/main.js'],
+        'executables': ['webcli'],
+        'npm_package': '@jd/webcli',
     },
     {
         'name': 'browser-skill',
         'kind': 'browser-context',
         'description': 'Attach to a controllable browser session for read and write automation.',
         'guide': 'references/browser-skill.md',
-        'probes': [['bsk', '--version'], ['browser-skill', '--version']],
+        'executables': ['bsk', 'browser-skill'],
         'candidates': ['bsk/bsk.exe', 'bsk/bsk', 'BrowserSkill/bsk.exe'],
     },
     {
@@ -91,7 +92,7 @@ PROVIDER_SPECS = [
         'kind': 'browser-context',
         'description': 'Navigate, observe and script a browser through CLI helpers.',
         'guide': 'references/browser-use.md',
-        'probes': [['browser-use', '--version']],
+        'executables': ['browser-use'],
         'candidates': ['browser-use/Scripts/browser-use.exe', 'browser-use/bin/browser-use'],
     },
     {
@@ -99,7 +100,7 @@ PROVIDER_SPECS = [
         'kind': 'browser-context',
         'description': 'Skill-driven browser actions with local or remote modes.',
         'guide': 'references/browser-act.md',
-        'probes': [['browser-act', '--version']],
+        'executables': ['browser-act'],
         'candidates': ['browser-act/Scripts/browser-act.exe', 'browser-act/bin/browser-act'],
     },
     {
@@ -107,18 +108,18 @@ PROVIDER_SPECS = [
         'kind': 'cli',
         'description': 'Headless browser control, tracing, network inspection and cross-browser tests.',
         'guide': 'references/playwright-cli.md',
-        'probes': [['playwright-cli', '--version'], ['npx', '--yes', '@playwright/cli@latest', '--version']],
+        'executables': ['playwright-cli'],
+        'npm_package': '@playwright/cli',
         'candidates': ['node/node_modules/@playwright/cli/playwright-cli.js'],
-        'needs_node': True,
     },
     {
         'name': 'playwright-mcp',
         'kind': 'cli',
         'description': 'Playwright exposed as a stdio MCP server for MCP-capable clients.',
         'guide': 'references/playwright-mcp.md',
-        'probes': [['npx', '--yes', '@playwright/mcp@latest', '--version']],
+        'executables': ['playwright-mcp'],
+        'npm_package': '@playwright/mcp',
         'candidates': ['node/node_modules/@playwright/mcp/cli.js'],
-        'needs_node': True,
     },
 ]
 
@@ -157,7 +158,7 @@ def merge_registry(existing, additions):
     return result, added
 
 
-def run_capture(toolbox, command, timeout=40):
+def run_capture(toolbox, command, timeout=5):
     """Try a command. Returns (ok, first_output_line). Shell shims count as failure."""
     try:
         result = toolbox.execute({'command': command, 'env': {}}, [], capture=True, timeout=timeout)
@@ -203,10 +204,10 @@ def webcli_entry_from_shim(shim_path):
     return None
 
 
-def resolve_webcli(toolbox, roots, node, explicit_skill):
+def resolve_webcli(roots, node):
     """Find node + the WebCLI entry, preferring a real JS file over a shell shim."""
-    if explicit_skill:
-        return ([node, explicit_skill] if node else None), 'cli'
+    if not node:
+        return None
     shim = None
     for root in roots:
         for candidate in ('webcli.cmd', 'webcli.ps1', 'webcli'):
@@ -221,14 +222,76 @@ def resolve_webcli(toolbox, roots, node, explicit_skill):
         if relative:
             resolved = Path(shim).parent / relative
             if resolved.is_file():
-                return ([node, str(resolved)] if node else None), 'cli'
+                return [node, str(resolved)]
     located = find_under_roots(roots, ['@jd/webcli/dist/src/main.js', 'node_modules/@jd/webcli/dist/src/main.js'])
-    if located:
-        return ([node, located] if node else None), 'cli'
-    return None, None
+    return [node, located] if located else None
 
 
-def build_providers(toolbox, only=None, extra=None, roots=None, node_root=None, webcli_skill=None):
+def npm_command(node, roots, package_name, executables):
+    if not node:
+        return None
+    node_dir = Path(node).parent
+    roots = [*map(Path, roots), node_dir, node_dir.parent / 'lib']
+    for root in roots:
+        package = root / 'node_modules' / package_name
+        try:
+            manifest = json.loads((package / 'package.json').read_text(encoding='utf-8-sig'))
+            if not isinstance(manifest, dict):
+                continue
+        except (OSError, ValueError):
+            continue
+        entry = manifest.get('bin')
+        if isinstance(entry, dict):
+            entry = next((entry[name] for name in executables if name in entry), None)
+        if not isinstance(entry, str) or not entry:
+            continue
+        path = (package / entry).resolve()
+        if path.is_relative_to(package.resolve()) and path.is_file():
+            return [node, str(path)]
+    return None
+
+
+def discover_command(toolbox, spec, roots, node, webcli_skill):
+    name = spec['name']
+    names = spec['executables']
+    if name == 'webcli' and webcli_skill:
+        entry = Path(webcli_skill).expanduser()
+        return [node, str(entry.resolve())] if node and entry.is_file() else None
+    if name == 'browser-skill' and os.environ.get('BSK_INSTALL_DIR'):
+        roots = [str(Path(os.environ['BSK_INSTALL_DIR']).expanduser()), *roots]
+
+    bin_names = [item + '.exe' for item in names] + names if os.name == 'nt' else names
+    candidates = [toolbox.locate_executable(executable) for executable in names]
+    candidates.extend(find_under_roots(roots, [filename]) for filename in bin_names)
+    for candidate in candidates:
+        if candidate:
+            entry = Path(candidate).resolve()
+            if entry.suffix.lower() in {'.js', '.cjs', '.mjs'}:
+                if node:
+                    return [node, str(entry)]
+                continue
+            try:
+                return toolbox.resolve_command({'command': [str(entry)]})
+            except ValueError:
+                continue
+
+    package = spec.get('npm_package')
+    if package:
+        command = npm_command(node, roots, package, names)
+        if command:
+            return command
+    if name == 'webcli':
+        return resolve_webcli(roots, node)
+
+    entry = find_under_roots(roots, spec.get('candidates', []))
+    if entry:
+        if Path(entry).suffix == '.js':
+            return [node, str(Path(entry).resolve())] if node else None
+        return [str(Path(entry).resolve())]
+    return None
+
+
+def build_providers(toolbox, only=None, extra=None, roots=None, node_root=None, webcli_skill=None, probe=True):
     roots = candidate_bins(roots or [])
     if node_root:
         roots = [str(Path(node_root).expanduser()), *roots]
@@ -237,34 +300,12 @@ def build_providers(toolbox, only=None, extra=None, roots=None, node_root=None, 
     for spec in PROVIDER_SPECS:
         if only and spec['name'] not in only:
             continue
-        command = None
-        version = None
-        if spec['name'] == 'webcli':
-            command, _ = resolve_webcli(toolbox, roots, node, webcli_skill)
-            if command:
-                _, version = run_capture(toolbox, [*command, '--version'])
-        else:
-            for probe in spec['probes']:
-                executable = toolbox.locate_executable(probe[0])
-                if not executable:
-                    continue
-                candidate = [executable, *probe[1:]]
-                ok, first_line = run_capture(toolbox, candidate)
-                if ok:
-                    command, version = candidate, first_line
-                    break
-            if command is None:
-                located = find_under_roots(roots, spec.get('candidates', []))
-                if located:
-                    candidate = [node, located] if spec.get('needs_node') else [located]
-                    if candidate and (spec.get('needs_node') is not True or candidate[0]):
-                        ok, first_line = run_capture(toolbox, candidate)
-                        if ok:
-                            command, version = candidate, first_line
-                        else:
-                            command = candidate
+        command = discover_command(toolbox, spec, roots, node, webcli_skill)
         if not command:
             continue
+        version = None
+        if probe:
+            _, version = run_capture(toolbox, [*command, '--version'])
         providers[spec['name']] = {
             'kind': spec['kind'],
             'description': spec['description'],
@@ -347,34 +388,60 @@ def build_parser():
     parser.add_argument('--webcli-skill', help='Path to the WebCLI entry script')
     parser.add_argument('--clis-dir', help='WebCLI site adapter directory, for one alias per site')
     parser.add_argument('--no-registry', action='store_true', help='Write runtime.json only')
-    parser.add_argument('--force', action='store_true', help='Overwrite an existing runtime.json')
+    parser.add_argument('--check', action='store_true', help='Discover entrypoints without executing them or writing config')
+    parser.add_argument('--force', action='store_true', help='Refresh detection and preserve existing provider settings')
     return parser
+
+
+def merge_providers(toolbox, existing, discovered, extras):
+    providers = existing.copy()
+    explicit = {item.partition('=')[0] for item in extras}
+    for name, detected in discovered.items():
+        current = providers.get(name, {})
+        command = current.get('command', [])
+        # Earlier setup versions persisted their --version probe as the launcher.
+        if (name not in explicit and current and command != detected['command']
+                and '--version' not in command
+                and toolbox.inspect_provider(current)['installation'] == 'installed'):
+            continue
+        providers[name] = {**current, **detected}
+        if detected['command'] == command and detected['version'] is None:
+            providers[name]['version'] = current.get('version')
+    return providers
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     toolbox = import_toolbox()
     target = config_path(args.config)
-    if target.exists() and not args.force:
-        raise FileExistsError(str(target) + ' exists; pass --force to overwrite')
+    if target.exists() and not (args.force or args.check):
+        raise FileExistsError(str(target) + ' exists; pass --force to refresh')
 
-    providers = build_providers(
+    existing = json.loads(target.read_text(encoding='utf-8-sig')) if target.is_file() else {}
+    detected = build_providers(
         toolbox,
         only=set(args.only) if args.only else None,
         extra=args.extra,
         roots=args.root,
         node_root=args.node_root,
         webcli_skill=args.webcli_skill,
+        probe=not args.check,
     )
-    config = {'format_version': 'browser-task-router/v1', 'providers': providers}
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
-
+    requested = {spec['name'] for spec in PROVIDER_SPECS if not args.only or spec['name'] in args.only}
+    providers = merge_providers(toolbox, existing.get('providers', {}), detected, args.extra or [])
     output = {
         'config': str(target),
-        'detected': sorted(providers),
-        'missing': sorted(spec['name'] for spec in PROVIDER_SPECS if spec['name'] not in providers),
+        'detected': sorted(detected),
+        'configured': sorted(existing.get('providers', {}) if args.check else providers),
+        'missing': sorted(name for name in requested if name not in providers
+                          or toolbox.inspect_provider(providers[name])['installation'] == 'missing'),
     }
+    if args.check:
+        print(json.dumps(output, ensure_ascii=False, indent=2))
+        return 0
+
+    config = {**existing, 'format_version': 'browser-task-router/v1', 'providers': providers}
+    toolbox.save_config(target, config)
 
     if not args.no_registry:
         registry = Path(args.registry).expanduser() if args.registry else Path.home() / '.browser-task-router' / 'local_cli.json'

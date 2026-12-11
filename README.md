@@ -19,18 +19,21 @@
 ```bash
 git clone https://github.com/ctzlyj/browser-task-router.git
 cd browser-task-router
-python scripts/setup.py          # 探测已装工具，生成 runtime.json，注册本地别名
-python scripts/toolbox.py status # 看每个能力是 installed 还是 missing
+python scripts/setup.py --check    # 只查找现有入口，不启动浏览器、不写配置
+python scripts/setup.py            # 记录检测到的入口并注册本地别名
+python scripts/toolbox.py status   # 检查已登记的入口
 ```
 
 把仓库（或其中的 `SKILL.md`）放到你的 Agent 的 skill 目录即可。`agents/openai.yaml` 已经打开隐式调用，
 Agent 遇到浏览器 / 接口自动化任务会自己加载。
 
-`missing` 的不是错误，只是没装。按 `references/providers.md` 里的上游链接装好，再跑一次：
+`status` 返回 `{}` 表示配置中还没有登记工具。先用 `--check` 检查现有安装。补齐需要的工具后，可以刷新配置：
 
 ```bash
 python scripts/setup.py --force
 ```
+
+可用 `--only <provider>` 缩小探测范围。刷新会保留其他工具及自定义配置。登录态和浏览器连接需在目标页面另行验证。
 
 ## 用法
 

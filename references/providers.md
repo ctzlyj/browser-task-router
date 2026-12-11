@@ -8,14 +8,19 @@ python scripts/toolbox.py status webcli
 python scripts/toolbox.py run <provider> -- <arguments...>
 ```
 
-`status` reports `installation: installed|missing` plus the resolved executable. It cannot prove a
-connection or a logged-in account - check that per task with a real, harmless call. If a provider is
-missing, install it from the link below and re-run `python scripts/setup.py --force`.
+`status` checks registered launchers. An empty result means no providers are registered. Run
+`python scripts/setup.py --check` to discover local entrypoints without running them, installing packages,
+or changing configuration. The report lists detected, configured, and missing providers. Verify the
+target session with a small read before using an authenticated site.
+
+To register an existing installation, run `python scripts/setup.py` on first setup or
+`python scripts/setup.py --force` to refresh an existing file. Add `--only <provider>` to limit discovery.
+The refresh retains locally configured options and providers outside the discovery scope.
 
 | Provider | Kind | Upstream | Typical entry |
 | --- | --- | --- | --- |
 | WebCLI | browser-context | known interfaces, adapters, session reuse | `browser eval`, `browser get`, `browser network` |
-| BrowserSkill | browser-context | https://github.com/Tencent/BrowserSkill | `session start`, `status`, `stop` |
+| BrowserSkill | browser-context | https://github.com/Tencent/BrowserSkill | Scoped `open`, `sync`, `close` |
 | Browser-Use | browser-context | https://github.com/browser-use/browser-use | Python helpers on stdin |
 | Browser-Act | browser-context | https://github.com/browser-act/skills | `get-skills`, skill actions |
 | Playwright CLI | cli | https://github.com/microsoft/playwright | `playwright-cli -s=<name> ...` |

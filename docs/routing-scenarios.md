@@ -27,3 +27,9 @@ They describe expected routing, not proof that any account works.
     Expect a one-off UI action with BrowserSkill or Playwright when that is faster; do not reverse-engineer an endpoint just to satisfy an interface-first rule.
 12. Run dozens of queries where each CLI invocation repeats startup and authentication.
     Expect a single-process batch with session and connection reuse, bounded concurrency, and final reconciliation.
+13. Read the Wi-Fi settings on a local router the user signed into, after a browser attachment timeout.
+    Expect one session-state check, then the fastest reachable browser control in the same login context.
+    If the fallback uses a different profile, verify the router and have the user sign in there as needed.
+14. The toolbox status is empty, but BrowserSkill was installed outside PATH and the host exposes another browser tool.
+    Expect a read-only discovery check when the local CLI is useful. Reuse the host browser if it already
+    reaches the target session. An empty registry does not require setup before the task can continue.

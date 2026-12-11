@@ -49,6 +49,15 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(result['installation'], 'installed')
         self.assertEqual(result['version'], '1')
 
+    def test_missing_node_entrypoint_is_reported_even_when_node_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            node = Path(directory) / 'node.exe'
+            node.touch()
+            entry = Path(directory) / 'removed' / 'cli.js'
+            result = self.toolbox.inspect_provider({'command': [str(node), str(entry)]})
+            self.assertEqual(result['installation'], 'missing')
+            self.assertEqual(result['missing_entrypoint'], str(entry))
+
     def test_eval_url_builds_a_fetch_in_page_context(self):
         request = self.toolbox.build_eval_request('webcli', url='https://example.com/api')
         self.assertEqual(request['command'][:2], ['browser', 'eval'])
